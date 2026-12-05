@@ -1,58 +1,59 @@
 # RUNAM Cloudflare migration preview
 
-This directory is an isolated migration target. It is **not production-ready** and must not replace the existing `pgh-online` Worker yet.
+This is an isolated migration target on `cloudflare-migration`. It is **not production-ready** and must not replace the current production Worker or the `main` branch.
 
-## Implemented in this branch
+## Current preview implementation
 
-- Worker entry point and static asset binding.
-- D1-backed first-admin setup, login/logout, current-session lookup and password change.
-- D1-backed user listing, creation, display-name update, enable/disable and password reset.
-- D1-backed customer/product list, create, update and admin delete.
-- D1-backed global settings and login-copy endpoints.
-- Health endpoint.
+The Worker currently contains:
 
-Unported endpoints deliberately return HTTP 501. Do not point the live app at this preview until every required endpoint is implemented and tested.
+- D1-backed first-admin bootstrap, login/logout, current-session lookup and password change.
+- User listing/creation, display-name update, enable/disable and password reset.
+- Customer/product list, create, update, delete and local import.
+- Global settings and login-copy API.
+- Ticket history list/search/month filtering, create/update/delete, local import, backup export and ticket-number sequence handling.
+- Audit listing, session cleanup and maintenance endpoint.
+- Public share-token lookup/revocation plumbing.
 
-## Create an isolated preview database
+The current `app.js` login screen calls `/api/auth/login`; it does not include a first-admin setup screen. The first Admin must therefore be provisioned once through the protected setup API after the preview database and secrets are configured. Ticket-share creation and exact visual parity with the Manus share page still need work. A successful static check is not proof of a live Cloudflare integration.
 
-1. In Cloudflare Dashboard, open **Workers & Pages → D1 SQL Database**.
-2. Create a new database named `runam-preview`. Do not select or reuse a database that contains live data.
-3. Copy its database ID into `wrangler.toml`, replacing `REPLACE_WITH_NEW_D1_DATABASE_ID`.
-4. Apply the migration to that new database only:
+## What is still required before anyone can log in
 
+1. Create a **new, empty** D1 database named `runam-preview` in Cloudflare Dashboard → Workers & Pages → D1 SQL Database. Do not reuse production data.
+2. Put its database ID in `wrangler.toml`, replacing `REPLACE_WITH_NEW_D1_DATABASE_ID`.
+3. Apply the schema to that preview database:
    ```sh
    npx wrangler d1 migrations apply runam-preview --remote
    ```
-
-5. Set Worker secrets on the preview Worker:
-
+4. Set two different secrets on the separately named preview Worker:
    ```sh
    npx wrangler secret put SESSION_SECRET
    npx wrangler secret put RUNAM_ADMIN_SETUP_KEY
    ```
+   Use randomly generated values. `SESSION_SECRET` must be at least 32 characters. Never commit either secret to GitHub.
+5. Deploy only this branch as the separately named preview Worker. Do not attach the production custom domain or change the live PWA endpoint.
+6. Check `/healthz` and `/api/setup/status`. The latter should report `setupRequired: true` and `setupAvailable: true` before creating the first Admin.
+7. Provision the first Admin by sending a POST request to `/api/setup/admin` with JSON fields `key`, `username`, `password`, and optional `email`. Use the exact `RUNAM_ADMIN_SETUP_KEY` secret as `key`; username must be 3–32 permitted characters and password at least 12 characters. Do this only over HTTPS and never share the setup key in chat or commit it.
+8. Open the preview Worker URL in the app and log in with that Admin username/password.
 
-   Use two different randomly generated values. `SESSION_SECRET` must be at least 32 characters. Never commit either value to GitHub.
+## Local preview commands
 
-6. Install dependencies and run the preview locally:
+```sh
+npm install
+npx wrangler dev
+```
 
-   ```sh
-   npm install
-   npx wrangler dev
-   ```
+## Deployment and data safety boundary
 
-## Important deployment boundary
+- Keep the current production Worker, its bindings, and `main` unchanged.
+- Do not configure a production custom domain or switch the PWA to this Worker.
+- Do not import customer, product, user or ticket data until preview login, permissions, backup/export and import have been tested.
+- A D1 schema does not migrate existing MySQL records.
+- Never use production data for the first preview smoke test.
 
-- Keep the current production Worker and its bindings unchanged.
-- Deploy this branch only as a separately named preview Worker.
-- Do not configure a production custom domain or switch the PWA to this Worker yet.
-- Do not import customer, product, user or ticket data until the backup/export and import paths have been tested.
-- A D1 schema alone does not migrate the existing MySQL records.
+## Remaining validation before production consideration
 
-## Remaining work
-
-- Ticket history create/update/delete/list/search/month filtering, sequence allocation and backup/import/export.
-- Local catalog import and exact merge behavior.
-- Audit listing, share-token rendering/revocation and legacy link compatibility.
-- The current frontend's `/api/users/migrate-local` route and all other route variants.
-- Regression tests for online/offline sync, duplicate ticket numbers, multiple boxes, print/PDF, QR/share, permissions and Safari PWA.
-- Verify the current GitHub `app.js` with the Worker API contract. Do not replace it with the older ZIP copy.
+- Live Cloudflare D1 integration and browser login/bootstrap test.
+- Two-device concurrent ticket edit conflict detection; current update route is last-write-wins.
+- Offline queue behavior, duplicate ticket numbers, multi-box editing, print/PDF, QR/share and Safari PWA regression.
+- Ticket-share renderer parity and safe share creation flow.
+- Full API contract test against the current GitHub `app.js`.
