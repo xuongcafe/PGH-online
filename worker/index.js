@@ -491,11 +491,13 @@ async function api(request, env, url) {
     const data = method === "POST" ? await body(request) : {};
     const date = dateOnly(url.searchParams.get("date") || data.date);
     const period = periodOf(date);
-    const row = await env.DB.prepare("SELECT MAX(CAST(substr(ticket_no, instr(ticket_no,'-',-1)+1) AS INTEGER)) AS max_value FROM runam_tickets WHERE ticket_no LIKE ?").bind("PGH-"+period+"-%").first().catch(async () => {
-      const all = await env.DB.prepare("SELECT ticket_no FROM runam_tickets WHERE ticket_no LIKE ?").bind("PGH-"+period+"-%").all();
-      return { max_value: Math.max(0,...(all.results||[]).map(r => Number(String(r.ticket_no).split("-").pop()) || 0)) };
-    });
-    const ticketNo = "PGH-"+period+"-"+String(Number(row?.max_value||0)+1).padStart(4,"0");
+    const [all, sequence] = await Promise.all([
+      env.DB.prepare("SELECT ticket_no FROM runam_tickets WHERE ticket_no LIKE ?").bind("PGH-"+period+"-%").all(),
+      env.DB.prepare("SELECT next_value FROM runam_sequences WHERE period=?").bind(period).first(),
+    ]);
+    const maxStored = Math.max(0,...(all.results||[]).map(r => Number(String(r.ticket_no).split("-").pop()) || 0));
+    const next = Math.max(maxStored+1, Number(sequence?.next_value||1));
+    const ticketNo = "PGH-"+period+"-"+String(next).padStart(4,"0");
     return json({ soPhieu: ticketNo, ticketNo });
   }
 
@@ -563,7 +565,14 @@ async function api(request, env, url) {
     const existing=await env.DB.prepare("SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets WHERE owner_username=? AND ticket_id=?").bind(owner,id).first();
     if (existing) return json({ticket:ticketOut(existing),duplicate:true});
     const maximum=await env.DB.prepare("SELECT ticket_no FROM runam_tickets WHERE ticket_no LIKE ?").bind("PGH-"+period+"-%").all();
-    const suffix=Math.max(0,...(maximum.results||[]).map(r=>Number(String(r.ticket_no).split("-").pop())||0))+1;
+    const maxStored=Math.max(0,...(maximum.results||[]).map(r=>Number(String(r.ticket_no).split("-").pop())||0));
+    // Atomically reserve a sequence number. D1 serializes this UPSERT, so concurrent devices
+    // cannot receive the same number even when they create tickets at the same time.
+    const reservation=await env.DB.prepare(
+      "INSERT INTO runam_sequences(period,next_value) VALUES(?,?) ON CONFLICT(period) DO UPDATE SET next_value=MAX(runam_sequences.next_value,excluded.next_value-1)+1 RETURNING next_value-1 AS allocated"
+    ).bind(period,maxStored+2).first();
+    const suffix=Number(reservation?.allocated||0);
+    if(!Number.isSafeInteger(suffix)||suffix<1) return json({error:"Không cấp được số phiếu. Vui lòng thử lại."},503);
     const ticketNo="PGH-"+period+"-"+String(suffix).padStart(4,"0");
     const saved={...ticket,creatorUsername:owner,creatorName:auth.user.role==="admin"?"Admin":String(auth.user.display_name||owner).trim()||owner,soPhieu:ticketNo,ownerUsername:owner};
     try {
@@ -571,9 +580,8 @@ async function api(request, env, url) {
     } catch (error) {
       const duplicate=await env.DB.prepare("SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets WHERE owner_username=? AND ticket_id=?").bind(owner,id).first();
       if (duplicate) return json({ticket:ticketOut(duplicate),duplicate:true});
-      return json({error:"Số phiếu có thể vừa được sử dụng. Hãy thử lưu lại."},409);
+      return json({error:"Không thể lưu phiếu do số phiếu vừa thay đổi. Vui lòng thử lại."},409);
     }
-    await env.DB.prepare("INSERT INTO runam_sequences(period,next_value) VALUES(?,?) ON CONFLICT(period) DO UPDATE SET next_value=MAX(next_value,excluded.next_value)").bind(period,suffix+1).run();
     await audit(env.DB,owner,"ticket_created","ticket",id,null,saved);
     return json({ticket:saved},201);
   }
