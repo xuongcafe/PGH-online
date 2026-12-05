@@ -617,6 +617,18 @@ async function api(request, env, url) {
     return json({success:true,deleted:Number(res.meta?.changes||0)});
   }
 
+  if (path === "/api/history/all" && method === "GET") {
+    const auth = await requireUser(request, env);
+    if (auth.response) return auth.response;
+    const query = auth.user.role === "admin"
+      ? "SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets ORDER BY delivery_date DESC,created_at DESC,ticket_id DESC"
+      : "SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets WHERE owner_username=? ORDER BY delivery_date DESC,created_at DESC,ticket_id DESC";
+    const result = auth.user.role === "admin"
+      ? await env.DB.prepare(query).all()
+      : await env.DB.prepare(query).bind(auth.user.username).all();
+    return json({ tickets: (result.results || []).map(ticketOut) });
+  }
+
   if (path === "/api/history" && method === "DELETE" || path === "/api/history/all" && method === "DELETE") {
     const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
     const row=await env.DB.prepare("SELECT COUNT(*) AS total FROM runam_tickets").first();
