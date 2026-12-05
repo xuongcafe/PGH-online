@@ -36,3 +36,18 @@ The ZIP's invariant test suite passed: **18 tests, 0 failures**. These tests val
 ## Important
 
 Do not deploy the Express/MySQL ZIP directly to the existing Worker. Doing so would not create a working backend and could interrupt the current application. No production files, secrets, database records or Manus settings have been changed by this audit.
+
+
+## Work added to the preparation branch
+
+- `migrations/0001_init.sql`: initial D1 schema corresponding to the MySQL business tables and session table. This is for a new D1 database only; it has not been applied to any database.
+- `worker/index.js`: isolated Worker entry point. It serves static assets and health checks. Unported API requests deliberately return HTTP 503 so the preview cannot silently corrupt or lose data.
+- `wrangler.toml`: Wrangler configuration for the isolated migration preview. It is not connected to production bindings and is not deployed.
+
+## Remaining before a usable Cloudflare release
+
+- Port every API route from the current GitHub frontend contract and server behavior to Worker-compatible handlers.
+- Implement D1 data access, transactions/sequence safety, session signing/expiry, password verification, role checks, audit events and share-token access.
+- Reconcile `/api/users/migrate-local` and all other client routes.
+- Add tests for the Worker API and static asset routing.
+- Configure a separate preview Worker and D1 database, then import a verified backup before any cutover.
