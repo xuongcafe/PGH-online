@@ -583,7 +583,7 @@ async function api(request, env, url) {
     const before=JSON.parse(row.payload); const incoming=(await body(request)).ticket||{};
     const ticket={...before,...incoming,creatorUsername:String(before.creatorUsername||before.ownerUsername||owner),creatorName:String(before.creatorName||before.creatorDisplayName||before.creatorUsername||before.ownerUsername||owner),id,ownerUsername:owner,updatedAt:new Date().toISOString()};
     try { await env.DB.prepare("UPDATE runam_tickets SET ticket_no=?,delivery_date=?,delivery_month=?,payload=?,updated_at=CURRENT_TIMESTAMP WHERE owner_username=? AND ticket_id=?").bind(String(ticket.soPhieu||row.ticket_no),dateOnly(ticket.ngayGiao),monthOf(ticket.ngayGiao),JSON.stringify(ticket),owner,id).run(); }
-    catch { return json({error:"Số phiếu đã được dùng para phiếu khác."},409); }
+    catch { return json({error:"Số phiếu đã được dùng cho phiếu khác."},409); }
     await audit(env.DB,auth.user.username,"ticket_updated","ticket",id,before,ticket);
     return json({ticket});
   }
