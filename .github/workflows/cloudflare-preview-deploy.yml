@@ -35,7 +35,7 @@ jobs:
           test -n "$SESSION_SECRET"
           test -n "$RUNAM_ADMIN_SETUP_KEY"
       - name: Apply migrations to preview D1 only
-        run: npx wrangler d1 migrations apply runam-preview --remote
+        run: npx wrangler d1 migrations apply runam-preview-2026 --remote
       - name: Set Worker secrets
         shell: bash
         run: |
