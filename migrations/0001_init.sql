@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS runam_tickets (
   FOREIGN KEY (owner_username) REFERENCES runam_users(username)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_runam_ticket_no ON runam_tickets(ticket_no);
 CREATE INDEX IF NOT EXISTS idx_runam_month_date
   ON runam_tickets(delivery_month, delivery_date);
 CREATE INDEX IF NOT EXISTS idx_runam_created
