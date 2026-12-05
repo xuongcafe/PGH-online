@@ -129,7 +129,7 @@ async function api(request, env, url) {
   const path = url.pathname;
   const method = request.method.toUpperCase();
 
-  const publicShare = path.match(/^\\/api\\/share\\/([A-Za-z0-9_-]{43})$/);
+  const publicShare = path.match(/^\/api\/share\/([A-Za-z0-9_-]{43})$/);
   if (publicShare && method === "GET") {
     const tokenHash = await sha256Hex(decodeURIComponent(publicShare[1]));
     const row = await env.DB.prepare("SELECT t.owner_username,t.ticket_no,t.payload FROM runam_ticket_shares s JOIN runam_tickets t ON t.owner_username=s.owner_username AND t.ticket_id=s.ticket_id WHERE s.token_hash=? AND s.revoked_at IS NULL LIMIT 1").bind(tokenHash).first();
