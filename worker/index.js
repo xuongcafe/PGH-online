@@ -210,6 +210,142 @@ async function api(request, env, url) {
     return json({ success: true, user: safeUser({ username, display_name: displayName, email, role, active: 1 }) }, 201);
   }
 
+  if (path === "/api/catalog" && method === "GET") {
+    const auth = await requireUser(request, env); if (auth.response) return auth.response;
+    const [customers, products] = await Promise.all([
+      env.DB.prepare("SELECT payload FROM runam_customers ORDER BY code").all(),
+      env.DB.prepare("SELECT payload FROM runam_products ORDER BY code").all(),
+    ]);
+    return json({ customers: (customers.results || []).map(r => JSON.parse(r.payload)), products: (products.results || []).map(r => JSON.parse(r.payload)) });
+  }
+
+  if (path === "/api/catalog/customers" && method === "GET") {
+    const auth = await requireUser(request, env); if (auth.response) return auth.response;
+    const { results } = await env.DB.prepare("SELECT payload FROM runam_customers ORDER BY code").all();
+    return json({ customers: (results || []).map(r => JSON.parse(r.payload)) });
+  }
+
+  if (path === "/api/catalog/products" && method === "GET") {
+    const auth = await requireUser(request, env); if (auth.response) return auth.response;
+    const { results } = await env.DB.prepare("SELECT payload FROM runam_products ORDER BY code").all();
+    return json({ products: (results || []).map(r => JSON.parse(r.payload)) });
+  }
+
+  if (path === "/api/catalog/customer-suggestions" && method === "GET") {
+    const auth = await requireUser(request, env); if (auth.response) return auth.response;
+    const [customers, tickets] = await Promise.all([
+      env.DB.prepare("SELECT code,payload FROM runam_customers").all(),
+      env.DB.prepare("SELECT payload FROM runam_tickets").all(),
+    ]);
+    const counts = new Map();
+    for (const row of tickets.results || []) {
+      const ticket = JSON.parse(row.payload);
+      const code = String(ticket?.customer?.maKhach || "").trim().toUpperCase();
+      if (code) counts.set(code, (counts.get(code) || 0) + 1);
+    }
+    const suggestions = (customers.results || []).map(row => ({
+      ...JSON.parse(row.payload), code: row.code, usageCount: counts.get(String(row.code).toUpperCase()) || 0,
+    })).filter(row => row.usageCount > 0).sort((a,b) => b.usageCount-a.usageCount || a.code.localeCompare(b.code)).slice(0,9);
+    return json({ customers: suggestions });
+  }
+
+  if (path === "/api/catalog/customers" && method === "POST") {
+    const auth = await requireUser(request, env); if (auth.response) return auth.response;
+    const data = await body(request); const item = data.customer || {};
+    const code = String(item.code || "").trim().toUpperCase();
+    if (!code || !String(item.tenDaiLy || "").trim()) return json({ error: "Khách hàng cần có mã và tên." }, 400);
+    const saved = { ...item, code };
+    try {
+      await env.DB.prepare("INSERT INTO runam_customers (code,payload) VALUES (?,?)").bind(code, JSON.stringify(saved)).run();
+    } catch (error) {
+      if (/unique|primary key/i.test(String(error.message))) return json({ error: "Mã khách hàng đã tồn tại." }, 409);
+      throw error;
+    }
+    await audit(env.DB, auth.user.username, "customer_added", "customer", code, null, saved);
+    return json({ customer: saved }, 201);
+  }
+
+  if (path === "/api/catalog/products" && method === "POST") {
+    const auth = await requireUser(request, env); if (auth.response) return auth.response;
+    const data = await body(request); const item = data.product || {};
+    const code = String(item.maKho || "").trim().toUpperCase();
+    if (!code || !String(item.tenSP || "").trim()) return json({ error: "Sản phẩm cần có mã kho và tên." }, 400);
+    const saved = { ...item, maKho: code };
+    try {
+      await env.DB.prepare("INSERT INTO runam_products (code,payload) VALUES (?,?)").bind(code, JSON.stringify(saved)).run();
+    } catch (error) {
+      if (/unique|primary key/i.test(String(error.message))) return json({ error: "Mã sản phẩm đã tồn tại." }, 409);
+      throw error;
+    }
+    await audit(env.DB, auth.user.username, "product_added", "product", code, null, saved);
+    return json({ product: saved }, 201);
+  }
+
+  const customerMatch = path.match(/^\/api\/catalog\/customers\/([^/]+)$/);
+  const productMatch = path.match(/^\/api\/catalog\/products\/([^/]+)$/);
+  if ((customerMatch || productMatch) && method === "PUT") {
+    const auth = await requireUser(request, env); if (auth.response) return auth.response;
+    const isCustomer = Boolean(customerMatch);
+    const code = decodeURIComponent((customerMatch || productMatch)[1]).toUpperCase();
+    const table = isCustomer ? "runam_customers" : "runam_products";
+    const key = isCustomer ? "customer" : "product";
+    const column = isCustomer ? "code" : "code";
+    const row = await env.DB.prepare(`SELECT payload FROM ${table} WHERE ${column}=?`).bind(code).first();
+    if (!row) return json({ error: isCustomer ? "Không tìm thấy khách hàng." : "Không tìm thấy sản phẩm." }, 404);
+    const before = JSON.parse(row.payload); const incoming = (await body(request))[key] || {};
+    const saved = isCustomer ? { ...before, ...incoming, code } : { ...before, ...incoming, maKho: code };
+    await env.DB.prepare(`UPDATE ${table} SET payload=?,updated_at=CURRENT_TIMESTAMP WHERE code=?`).bind(JSON.stringify(saved), code).run();
+    await audit(env.DB, auth.user.username, isCustomer ? "customer_updated" : "product_updated", key, code, before, saved);
+    return json({ [key]: saved });
+  }
+
+  if ((customerMatch || productMatch) && method === "DELETE") {
+    const auth = await requireAdmin(request, env); if (auth.response) return auth.response;
+    const isCustomer = Boolean(customerMatch);
+    const code = decodeURIComponent((customerMatch || productMatch)[1]).toUpperCase();
+    const table = isCustomer ? "runam_customers" : "runam_products";
+    const row = await env.DB.prepare(`SELECT payload FROM ${table} WHERE code=?`).bind(code).first();
+    await env.DB.prepare(`DELETE FROM ${table} WHERE code=?`).bind(code).run();
+    if (row) await audit(env.DB, auth.user.username, isCustomer ? "customer_deleted" : "product_deleted", isCustomer ? "customer" : "product", code, JSON.parse(row.payload), null);
+    return json({ success: true });
+  }
+
+  if (path === "/api/settings" && method === "GET") {
+    const auth = await requireUser(request, env); if (auth.response) return auth.response;
+    const row = await env.DB.prepare("SELECT payload FROM runam_settings WHERE settings_id=1").first();
+    return json({ settings: row ? JSON.parse(row.payload) : {} });
+  }
+
+  if (path === "/api/settings" && method === "PUT") {
+    const auth = await requireAdmin(request, env); if (auth.response) return auth.response;
+    const data = await body(request); const settings = data.settings || {};
+    const row = await env.DB.prepare("SELECT payload FROM runam_settings WHERE settings_id=1").first();
+    const before = row ? JSON.parse(row.payload) : null;
+    await env.DB.prepare("INSERT INTO runam_settings (settings_id,payload,updated_at) VALUES (1,?,CURRENT_TIMESTAMP) ON CONFLICT(settings_id) DO UPDATE SET payload=excluded.payload,updated_at=CURRENT_TIMESTAMP").bind(JSON.stringify(settings)).run();
+    await audit(env.DB, auth.user.username, "settings_updated", "settings", "global", before, settings);
+    return json({ settings, changed: true });
+  }
+
+  if (path === "/api/login-copy" && method === "GET") {
+    const row = await env.DB.prepare("SELECT payload FROM runam_settings WHERE settings_id=1").first();
+    const settings = row ? JSON.parse(row.payload) : {};
+    const keys = ["brandName","productName","subtitle","loginTitle","setupTitle","setupDescription","setupCodePlaceholder","usernamePlaceholder","passwordPlaceholder","setupPasswordPlaceholder","loginButton","setupButton","setupSubmitButton","workingButton","accountHint","loadingText"];
+    const copy = Object.fromEntries(keys.filter(k => typeof settings.loginCopy?.[k] === "string").map(k => [k, settings.loginCopy[k].slice(0,200)]));
+    return json({ copy });
+  }
+
+  if (path === "/api/login-copy" && method === "PUT") {
+    const auth = await requireAdmin(request, env); if (auth.response) return auth.response;
+    const data = await body(request); const row = await env.DB.prepare("SELECT payload FROM runam_settings WHERE settings_id=1").first();
+    const before = row ? JSON.parse(row.payload) : {};
+    const keys = ["brandName","productName","subtitle","loginTitle","setupTitle","setupDescription","setupCodePlaceholder","usernamePlaceholder","passwordPlaceholder","setupPasswordPlaceholder","loginButton","setupButton","setupSubmitButton","workingButton","accountHint","loadingText"];
+    const copy = Object.fromEntries(keys.filter(k => typeof data.copy?.[k] === "string").map(k => [k, data.copy[k].slice(0,200)]));
+    const settings = { ...before, loginCopy: copy };
+    await env.DB.prepare("INSERT INTO runam_settings (settings_id,payload,updated_at) VALUES (1,?,CURRENT_TIMESTAMP) ON CONFLICT(settings_id) DO UPDATE SET payload=excluded.payload,updated_at=CURRENT_TIMESTAMP").bind(JSON.stringify(settings)).run();
+    await audit(env.DB, auth.user.username, "login_copy_updated", "settings", "loginCopy", before.loginCopy || null, copy);
+    return json({ copy });
+  }
+
   if (path.startsWith("/api/")) {
     return json({ error: "API này chưa được chuyển đổi sang Cloudflare Worker.", code: "API_NOT_MIGRATED" }, 501);
   }
