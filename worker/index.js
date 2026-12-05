@@ -519,7 +519,7 @@ async function api(request, env, url) {
     return json({ticket});
   }
 
-  if (ownerIdMatch && method === "DELETE") {
+  if (ownerIdMatch && ownerIdMatch[1] !== "month" && method === "DELETE") {
     const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
     const owner=decodeURIComponent(ownerIdMatch[1]); const id=decodeURIComponent(ownerIdMatch[2]);
     const row=await env.DB.prepare("SELECT payload FROM runam_tickets WHERE owner_username=? AND ticket_id=?").bind(owner,id).first();
