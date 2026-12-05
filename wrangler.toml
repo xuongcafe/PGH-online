@@ -12,5 +12,4 @@ migrations_dir = "migrations"
 [assets]
 directory = "."
 binding = "ASSETS"
-include = [ "/*.html", "/*.js", "/*.css", "/*.webmanifest", "/fonts/*", "/icons/*", "/offline/*", "/vendor/*" ]
 run_worker_first = [ "/api/*", "/healthz" ]
