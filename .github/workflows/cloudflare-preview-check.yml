@@ -33,6 +33,32 @@ jobs:
           assert not missing, f'Missing staff-isolation guards: {missing}'
           print('Staff history isolation guards OK')
           PY
+      - name: Check atomic ticket sequence allocation
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          db = sqlite3.connect(':memory:')
+          db.execute('CREATE TABLE runam_sequences(period TEXT PRIMARY KEY, next_value INTEGER NOT NULL)')
+          sql = """INSERT INTO runam_sequences(period,next_value) VALUES(?,?)
+          ON CONFLICT(period) DO UPDATE SET next_value=MAX(runam_sequences.next_value,excluded.next_value-1)+1
+          RETURNING next_value-1 AS allocated"""
+          def reserve(period, max_stored):
+              return db.execute(sql, (period, max_stored + 2)).fetchone()[0]
+          assert reserve('2612', 0) == 1
+          assert reserve('2612', 0) == 2
+          assert reserve('2612', 5) == 6
+          assert reserve('2612', 5) == 7
+          print('Atomic ticket sequence allocation OK')
+          PY
+      - name: Check Worker uses atomic ticket sequence allocation
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('worker/index.js').read_text()
+          assert 'RETURNING next_value-1 AS allocated' in source
+          assert 'MAX(runam_sequences.next_value,excluded.next_value-1)+1' in source
+          print('Worker atomic sequence SQL guard OK')
+          PY
       - name: Validate D1 migration
         run: |
           python3 - <<'PY'
