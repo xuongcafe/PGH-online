@@ -585,6 +585,113 @@ async function api(request, env, url) {
     return json({success:true});
   }
 
+  if (path === "/api/catalog/import-local" && method === "POST") {
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    const data=await body(request); let importedCustomers=0,importedProducts=0,rejected=0;
+    const statements=[];
+    for(const item of Array.isArray(data.customers)?data.customers:[]) {
+      const code=String(item?.code||"").trim().toUpperCase();
+      if(!code||!String(item?.tenDaiLy||"").trim()){rejected++;continue;}
+      statements.push({kind:"customer",stmt:env.DB.prepare("INSERT OR IGNORE INTO runam_customers(code,payload) VALUES(?,?)").bind(code,JSON.stringify({...item,code}))});
+    }
+    for(const item of Array.isArray(data.products)?data.products:[]) {
+      const code=String(item?.maKho||"").trim().toUpperCase();
+      if(!code||!String(item?.tenSP||"").trim()){rejected++;continue;}
+      statements.push({kind:"product",item,code,stmt:env.DB.prepare("INSERT OR IGNORE INTO runam_products(code,payload) VALUES(?,?)").bind(code,JSON.stringify({...item,maKho:code}))});
+    }
+    for(let i=0;i<statements.length;i+=50) {
+      const batch=statements.slice(i,i+50); const results=await env.DB.batch(batch.map(x=>x.stmt));
+      for(let j=0;j<batch.length;j++) {
+        const item=batch[j],changed=Number(results[j]?.meta?.changes||0);
+        if(item.kind==="customer") importedCustomers+=changed;
+        else if(changed) importedProducts++;
+        else if(String(item.item?.maFast||"").trim()) {
+          const row=await env.DB.prepare("SELECT payload FROM runam_products WHERE code=?").bind(item.code).first();
+          if(row) {
+            const saved=JSON.parse(row.payload);
+            if(!String(saved.maFast||"").trim()) {
+              const merged={...saved,maFast:String(item.item.maFast).trim(),maKho:item.code};
+              await env.DB.prepare("UPDATE runam_products SET payload=?,updated_at=CURRENT_TIMESTAMP WHERE code=?").bind(JSON.stringify(merged),item.code).run();
+              importedProducts++;
+            }
+          }
+        }
+      }
+    }
+    return json({importedCustomers,importedProducts,rejected});
+  }
+
+  const monthDelete=path.match(/^\/api\/history\/month\/([0-9]{4}-[0-9]{2})$/);
+  if(monthDelete && method==="DELETE") {
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    const month=monthDelete[1];
+    const result=await env.DB.prepare("DELETE FROM runam_tickets WHERE delivery_month=?").bind(month).run();
+    if(result.meta?.changes) await audit(env.DB,auth.user.username,"tickets_bulk_deleted","ticket_month",month,{count:result.meta.changes},{count:0});
+    return json({success:true,deleted:Number(result.meta?.changes||0)});
+  }
+
+  const shareMatch=path.match(/^\/api\/history\/([^/]+)\/([^/]+)\/share$/);
+  if(shareMatch && method==="GET") {
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    const owner=decodeURIComponent(shareMatch[1]),id=decodeURIComponent(shareMatch[2]);
+    const ticket=await env.DB.prepare("SELECT 1 FROM runam_tickets WHERE owner_username=? AND ticket_id=?").bind(owner,id).first();
+    if(!ticket) return json({error:"Không tìm thấy phiếu."},404);
+    const row=await env.DB.prepare("SELECT COUNT(*) AS total FROM runam_ticket_shares WHERE owner_username=? AND ticket_id=? AND revoked_at IS NULL").bind(owner,id).first();
+    return json({active:Number(row?.total||0)>0});
+  }
+  if(shareMatch && method==="POST") {
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    return json({error:"Không tạo link QR mới. Phiếu in dùng mã QR dữ liệu RUNAM1; các link token cũ vẫn truy cập được."},410);
+  }
+  if(shareMatch && method==="DELETE") {
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    const owner=decodeURIComponent(shareMatch[1]),id=decodeURIComponent(shareMatch[2]);
+    const ticket=await env.DB.prepare("SELECT 1 FROM runam_tickets WHERE owner_username=? AND ticket_id=?").bind(owner,id).first();
+    if(!ticket) return json({error:"Không tìm thấy phiếu."},404);
+    const result=await env.DB.prepare("UPDATE runam_ticket_shares SET revoked_at=CURRENT_TIMESTAMP WHERE owner_username=? AND ticket_id=? AND revoked_at IS NULL").bind(owner,id).run();
+    if(result.meta?.changes) await audit(env.DB,auth.user.username,"ticket_share_revoked","ticket_share",id,{owner,active:true},{owner,active:false});
+    return json({revoked:Number(result.meta?.changes||0)>0});
+  }
+
+  if(path==="/api/audit" && method==="GET") {
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    const limit=safeLimit(url.searchParams.get("limit"),100,200);
+    const beforeId=Number(url.searchParams.get("beforeId"))||Number.MAX_SAFE_INTEGER;
+    const {results=[]}=await env.DB.prepare("SELECT id,actor,action,entity_type,entity_id,before_json,after_json,created_at FROM runam_audit WHERE id < ? ORDER BY id DESC LIMIT ?").bind(beforeId,limit+1).all();
+    const visible=results.slice(0,limit);
+    return json({events:visible.map(r=>({id:String(r.id),actor:r.actor,action:r.action,entityType:r.entity_type,entityId:r.entity_id,before:r.before_json?JSON.parse(r.before_json):null,after:r.after_json?JSON.parse(r.after_json):null,createdAt:r.created_at})),hasMore:results.length>limit,nextBeforeId:results.length>limit?String(visible.at(-1).id):null});
+  }
+
+  if(path==="/api/backup/export" && method==="GET") {
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    const [customers,products,tickets,settings,sequences]=await Promise.all([
+      env.DB.prepare("SELECT payload FROM runam_customers ORDER BY code").all(),
+      env.DB.prepare("SELECT payload FROM runam_products ORDER BY code").all(),
+      env.DB.prepare("SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets ORDER BY created_at DESC,ticket_id DESC").all(),
+      env.DB.prepare("SELECT payload FROM runam_settings WHERE settings_id=1").first(),
+      env.DB.prepare("SELECT period,next_value FROM runam_sequences").all()
+    ]);
+    const history=(tickets.results||[]).map(ticketOut);
+    const sequenceNextValues={}; const usedTicketNumbers={};
+    for(const row of sequences.results||[]) sequenceNextValues[String(row.period)]=Math.max(1,Number(row.next_value)||1);
+    for(const ticket of history) {
+      const match=String(ticket.soPhieu||"").match(/^PGH-(\d{4})-(\d{4,})$/i);
+      if(match) {
+        (usedTicketNumbers[match[1]] ||= []).push(Number(match[2]));
+        sequenceNextValues[match[1]]=Math.max(sequenceNextValues[match[1]]||1,Number(match[2])+1);
+      }
+    }
+    const setting=settings?JSON.parse(settings.payload):{};
+    const data={customers:(customers.results||[]).map(r=>JSON.parse(r.payload)),catalog:(products.results||[]).map(r=>JSON.parse(r.payload)),history,language:setting.language||"vi",labels:setting.labels||{},theme:setting.theme||{},titleSizes:setting.titleSizes||{},hide:setting.hide||{},company:setting.company||{},loginCopy:setting.loginCopy||{},seq:Number(setting.seq||0),usedTicketNumbers,sequenceNextValues};
+    return json({format:"runam-local-backup",version:5,exportedAt:new Date().toISOString(),exportedBy:auth.user.username,source:"server",data},200,{"content-disposition":"attachment; filename=backup_runam_"+new Date().toISOString().slice(0,10)+".json"});
+  }
+
+  if(path==="/api/maintenance/optimize" && method==="POST") {
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    await env.DB.prepare("DELETE FROM runam_sessions WHERE expires_at<=?").bind(Date.now()).run();
+    return json({success:true,optimized:true,message:"Đã dọn các phiên đăng nhập hết hạn."});
+  }
+
   if (path.startsWith("/api/")) {
     return json({ error: "API này chưa được chuyển đổi sang Cloudflare Worker.", code: "API_NOT_MIGRATED" }, 501);
   }
