@@ -5,8 +5,8 @@ compatibility_date = "2026-12-05"
 # Create a NEW D1 database for preview, then replace the placeholder database_id.
 [[d1_databases]]
 binding = "DB"
-database_name = "runam-preview"
-database_id = "735f4be2-7cd7-4731-aea2-5335c2ba6dad"
+database_name = "runam-preview-2026"
+database_id = "fbf98905-8fa0-415d-bf07-c48ccf934df3"
 migrations_dir = "migrations"
 
 [assets]
