@@ -18,6 +18,21 @@ jobs:
         run: npm install --ignore-scripts
       - name: Check Worker JavaScript syntax
         run: node --check worker/index.js
+      - name: Check staff data isolation guards
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('worker/index.js').read_text()
+          required = [
+              'if (auth.user.role !== "admin") { clauses.push("owner_username=?"); binds.push(auth.user.username); }',
+              'WHERE owner_username=? ORDER BY month DESC',
+              'SELECT payload FROM runam_tickets WHERE owner_username=?',
+              'WHERE owner_username=? ORDER BY created_at DESC,ticket_id DESC',
+          ]
+          missing = [item for item in required if item not in source]
+          assert not missing, f'Missing staff-isolation guards: {missing}'
+          print('Staff history isolation guards OK')
+          PY
       - name: Validate D1 migration
         run: |
           python3 - <<'PY'
