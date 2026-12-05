@@ -87,3 +87,12 @@ Ticket history APIs, number sequencing, import/export/backup, audit listing, sha
 - Ticket number allocation uses a unique index and conflict response. It still needs a concurrency/load test before multiple devices use it for production numbering.
 - Search currently uses SQLite lower/replace matching and has not yet been verified against every Vietnamese diacritic case.
 - The Worker has not been deployed or bound to the Cloudflare production Worker. All work remains on `cloudflare-migration`.
+
+
+## Follow-up: legacy account import compatibility
+
+- Added `POST /api/users/migrate-local` to match the current GitHub frontend call.
+- The legacy client sends account metadata only; it does not send verifiable password hashes. The Worker therefore imports eligible legacy usernames as **disabled Staff accounts** with random undisclosed passwords. An Admin must set a new password and enable each account before it can be used.
+- Existing usernames are skipped rather than overwritten. The built-in `admin` account is never replaced.
+- This preserves account metadata without inventing credentials or granting legacy role metadata elevated privileges.
+- This change is committed only to `cloudflare-migration`; it does not change `main` or deploy anything to Cloudflare.
