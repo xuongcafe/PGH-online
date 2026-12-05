@@ -187,6 +187,38 @@ async function api(request, env, url) {
     return json({ users: (results || []).map(safeUser).map((u, i) => ({ ...u, createdAt: results[i].created_at })) });
   }
 
+  if (path === "/api/users/migrate-local" && method === "POST") {
+    const auth = await requireAdmin(request, env);
+    if (auth.response) return auth.response;
+    const data = await body(request);
+    const legacyUsers = Array.isArray(data.users) ? data.users : [];
+    if (legacyUsers.length > 500) return json({ error: "Mỗi lần chỉ nhập tối đa 500 tài khoản cũ." }, 413);
+    let imported = 0;
+    let skipped = 0;
+    for (const item of legacyUsers) {
+      const username = String(item?.username || "").trim().toLowerCase();
+      if (!validUsername(username) || username === "admin") { skipped++; continue; }
+      const displayName = String(item?.displayName || item?.name || username).trim().slice(0, 120) || username;
+      const email = String(item?.email || "").trim().slice(0, 254);
+      // The legacy browser export contains account metadata, not password hashes.
+      // Create imported accounts disabled with an unshared random password;
+      // an Admin must explicitly set a new password before enabling each account.
+      const randomBytes = crypto.getRandomValues(new Uint8Array(32));
+      const temporaryPassword = base64url(randomBytes) + "aA1!";
+      const passwordHash = await bcrypt.hash(temporaryPassword, 12);
+      const result = await env.DB.prepare(
+        "INSERT OR IGNORE INTO runam_users (username,display_name,password_hash,email,role,active) VALUES (?,?,?,?, 'staff', 0)"
+      ).bind(username, displayName, passwordHash, email).run();
+      if (Number(result.meta?.changes || 0) > 0) {
+        imported++;
+        await audit(env.DB, auth.user.username, "legacy_user_imported_disabled", "user", username, null, { username, displayName, email, active: false, requiresPasswordReset: true });
+      } else {
+        skipped++;
+      }
+    }
+    return json({ success: true, imported, skipped, requiresPasswordReset: true });
+  }
+
   if (path === "/api/users" && method === "POST") {
     const auth = await requireAdmin(request, env);
     if (auth.response) return auth.response;
