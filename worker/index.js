@@ -346,6 +346,45 @@ async function api(request, env, url) {
     return json({ copy });
   }
 
+  const userPath = path.match(/^\/api\/users\/([^/]+)(?:\/(status|password))?$/);
+  if (userPath && method === "PUT" && !userPath[2]) {
+    const auth = await requireAdmin(request, env); if (auth.response) return auth.response;
+    const username = decodeURIComponent(userPath[1]).toLowerCase();
+    const data = await body(request); const displayName = String(data.displayName || "").trim();
+    if (!displayName || displayName.length > 120) return json({ error: "Tên hiển thị là bắt buộc và không được quá 120 ký tự." }, 400);
+    const before = await env.DB.prepare("SELECT username,display_name,email,role,active FROM runam_users WHERE username=?").bind(username).first();
+    if (!before) return json({ error: "Không tìm thấy tài khoản." }, 404);
+    await env.DB.prepare("UPDATE runam_users SET display_name=?,updated_at=CURRENT_TIMESTAMP WHERE username=?").bind(displayName, username).run();
+    await audit(env.DB, auth.user.username, "user_display_name_updated", "user", username, { displayName: before.display_name || "" }, { displayName });
+    return json({ success: true, user: safeUser({ ...before, display_name: displayName }) });
+  }
+
+  if (userPath && method === "PATCH" && userPath[2] === "status") {
+    const auth = await requireAdmin(request, env); if (auth.response) return auth.response;
+    const username = decodeURIComponent(userPath[1]).toLowerCase(); const data = await body(request);
+    if (username === auth.user.username && data.active === false) return json({ error: "Không thể tự khóa tài khoản đang sử dụng." }, 400);
+    const before = await env.DB.prepare("SELECT username,role,active FROM runam_users WHERE username=?").bind(username).first();
+    if (!before) return json({ error: "Không tìm thấy tài khoản." }, 404);
+    const active = Boolean(data.active);
+    await env.DB.prepare("UPDATE runam_users SET active=?,updated_at=CURRENT_TIMESTAMP WHERE username=?").bind(active ? 1 : 0, username).run();
+    if (!active) await env.DB.prepare("DELETE FROM runam_sessions WHERE json_extract(data,'$.username')=?").bind(username).run();
+    await audit(env.DB, auth.user.username, "user_status_changed", "user", username, before, { ...before, active: active ? 1 : 0 });
+    return json({ success: true });
+  }
+
+  if (userPath && method === "PUT" && userPath[2] === "password") {
+    const auth = await requireAdmin(request, env); if (auth.response) return auth.response;
+    const username = decodeURIComponent(userPath[1]).toLowerCase(); const data = await body(request);
+    if (!validPassword(data.password)) return json({ error: "Mật khẩu cần từ 12 ký tự trở lên." }, 400);
+    const row = await env.DB.prepare("SELECT username FROM runam_users WHERE username=?").bind(username).first();
+    if (!row) return json({ error: "Không tìm thấy tài khoản." }, 404);
+    const hash = await bcrypt.hash(data.password, 12);
+    await env.DB.prepare("UPDATE runam_users SET password_hash=?,updated_at=CURRENT_TIMESTAMP WHERE username=?").bind(hash, username).run();
+    await env.DB.prepare("DELETE FROM runam_sessions WHERE json_extract(data,'$.username')=?").bind(username).run();
+    await audit(env.DB, auth.user.username, "account_password_reset", "user", username);
+    return json({ success: true });
+  }
+
   if (path.startsWith("/api/")) {
     return json({ error: "API này chưa được chuyển đổi sang Cloudflare Worker.", code: "API_NOT_MIGRATED" }, 501);
   }
