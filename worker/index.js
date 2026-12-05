@@ -615,17 +615,28 @@ async function api(request, env, url) {
   if (path === "/api/history/import-local" && method === "POST") {
     const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
     const tickets=(await body(request)).tickets;
-    let imported=0,rejected=0; const stmts=[];
+    let imported=0,rejected=0; const stmts=[]; const importedMaxByPeriod=new Map();
     for(const item of Array.isArray(tickets)?tickets:[]) {
       if(!item?.id||!item?.soPhieu){rejected++;continue;}
       const owner=auth.user.username; const provided=Boolean(item.creatorName||item.creatorUsername||item.creatorDisplayName);
       const saved={...item,...(!provided?{creatorUnknown:true}:{}),ownerUsername:owner};
+      const numberMatch=String(item.soPhieu).match(/^PGH-(\d{4})-(\d{4,})$/i);
+      if(numberMatch) {
+        const period=numberMatch[1];
+        importedMaxByPeriod.set(period,Math.max(importedMaxByPeriod.get(period)||0,Number(numberMatch[2])||0));
+      }
       stmts.push(env.DB.prepare("INSERT OR IGNORE INTO runam_tickets(owner_username,ticket_id,ticket_no,delivery_date,delivery_month,payload) VALUES(?,?,?,?,?,?)").bind(owner,String(item.id),String(item.soPhieu),dateOnly(item.ngayGiao),monthOf(item.ngayGiao),JSON.stringify(saved)));
     }
     for(let i=0;i<stmts.length;i+=50){const res=await env.DB.batch(stmts.slice(i,i+50)); for(const r of res) imported+=Number(r.meta?.changes||0);}
+    // Even skipped duplicates may represent numbers already used in the source backup.
+    // Advance each period's counter so the next new ticket never reuses an imported number.
+    const sequenceStatements=[...importedMaxByPeriod].map(([period,maxValue])=>
+      env.DB.prepare("INSERT INTO runam_sequences(period,next_value) VALUES(?,?) ON CONFLICT(period) DO UPDATE SET next_value=MAX(runam_sequences.next_value,excluded.next_value)").bind(period,maxValue+1)
+    );
+    for(let i=0;i<sequenceStatements.length;i+=50) await env.DB.batch(sequenceStatements.slice(i,i+50));
     rejected += stmts.length-imported;
-    if(imported) await audit(env.DB,auth.user.username,"tickets_imported","ticket_collection","import",{count:stmts.length},{count:imported});
-    return json({imported,rejected});
+    if(imported) await audit(env.DB,auth.user.username,"tickets_imported","ticket_collection","import",{count:stmts.length},{count:imported,sequencePeriods:sequenceStatements.length});
+    return json({imported,rejected,sequencePeriods:sequenceStatements.length});
   }
 
   if (path === "/api/history/month" && method === "DELETE") {
