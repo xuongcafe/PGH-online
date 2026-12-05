@@ -1,0 +1,39 @@
+name: Cloudflare migration preview checks
+
+on:
+  push:
+    branches: [cloudflare-migration]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Worker dependencies
+        run: npm install --ignore-scripts
+      - name: Check Worker JavaScript syntax
+        run: node --check worker/index.js
+      - name: Validate D1 migration
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          db = sqlite3.connect(':memory:')
+          db.executescript(Path('migrations/0001_init.sql').read_text())
+          expected = {
+              'runam_users', 'runam_customers', 'runam_products',
+              'runam_tickets', 'runam_ticket_shares', 'runam_sequences',
+              'runam_settings', 'runam_audit', 'runam_bootstrap_guard',
+              'runam_sessions'
+          }
+          actual = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+          missing = expected - actual
+          assert not missing, f'Missing D1 tables: {sorted(missing)}'
+          assert db.execute('SELECT bootstrap_complete FROM runam_bootstrap_guard WHERE guard_id=1').fetchone() == (0,)
+          print(f'D1 schema OK: {len(expected)} tables')
+          PY
