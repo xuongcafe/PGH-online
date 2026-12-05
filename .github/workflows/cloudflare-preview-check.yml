@@ -59,6 +59,35 @@ jobs:
           assert 'MAX(runam_sequences.next_value,excluded.next_value-1)+1' in source
           print('Worker atomic sequence SQL guard OK')
           PY
+      - name: Check backup restore preserves used ticket numbers
+        run: |
+          node --check app.js
+          python3 - <<'PY'
+          from pathlib import Path
+          app = Path('app.js').read_text()
+          worker = Path('worker/index.js').read_text()
+          assert '"/api/history/sequence-state"' in app
+          assert 'd.usedTicketNumbers' in app
+          assert 'maxUsed+1' in app
+          assert 'importedMaxByPeriod' in worker
+          assert 'sequencePeriods:sequenceStatements.length' in worker
+          print('Backup ticket-number restoration guards OK')
+          PY
+      - name: Check restoring sequence never moves it backwards
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          db = sqlite3.connect(':memory:')
+          db.execute('CREATE TABLE runam_sequences(period TEXT PRIMARY KEY,next_value INTEGER NOT NULL)')
+          sql = """INSERT INTO runam_sequences(period,next_value) VALUES(?,?)
+          ON CONFLICT(period) DO UPDATE SET next_value=MAX(runam_sequences.next_value,excluded.next_value)"""
+          db.execute(sql, ('2612', 120))
+          db.execute(sql, ('2612', 95))
+          assert db.execute('SELECT next_value FROM runam_sequences WHERE period=?', ('2612',)).fetchone() == (120,)
+          db.execute(sql, ('2612', 150))
+          assert db.execute('SELECT next_value FROM runam_sequences WHERE period=?', ('2612',)).fetchone() == (150,)
+          print('Backup sequence merge is monotonic')
+          PY
       - name: Validate D1 migration
         run: |
           python3 - <<'PY'
