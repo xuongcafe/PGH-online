@@ -522,8 +522,6 @@ async function api(request, env, url) {
     const auth = await requireUser(request, env); if (auth.response) return auth.response;
     const limit = safeLimit(url.searchParams.get("limit"),60,100);
     const clauses=[]; const binds=[];
-    // Staff must only see their own tickets in every history view and count.
-    if (auth.user.role !== "admin") { clauses.push("owner_username=?"); binds.push(auth.user.username); }
     const month = url.searchParams.get("month");
     if (month && /^\d{4}-\d{2}$/.test(month)) { clauses.push("delivery_month=?"); binds.push(month); }
     const q = normalizeSearch(url.searchParams.get("q"));
@@ -536,9 +534,7 @@ async function api(request, env, url) {
     const [rows,count,months] = await Promise.all([
       env.DB.prepare("SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets"+pageWhere+" ORDER BY created_at DESC,ticket_id DESC LIMIT ?").bind(...pageBinds,limit+1).all(),
       env.DB.prepare("SELECT COUNT(*) AS total FROM runam_tickets"+base).bind(...binds).first(),
-      auth.user.role === "admin"
-        ? env.DB.prepare("SELECT DISTINCT delivery_month AS month FROM runam_tickets ORDER BY month DESC").all()
-        : env.DB.prepare("SELECT DISTINCT delivery_month AS month FROM runam_tickets WHERE owner_username=? ORDER BY month DESC").bind(auth.user.username).all()
+      env.DB.prepare("SELECT DISTINCT delivery_month AS month FROM runam_tickets ORDER BY month DESC").all()
     ]);
     const all=rows.results||[]; const visible=all.slice(0,limit); const last=visible.at(-1);
     return json({ tickets:visible.map(ticketOut),total:Number(count?.total||0),hasMore:all.length>limit,nextCursor:all.length>limit&&last?makeCursor({createdAt:last.created_at,id:last.ticket_id}):null,months:(months.results||[]).map(r=>r.month) });
@@ -546,12 +542,8 @@ async function api(request, env, url) {
 
   if (["/api/history/all","/api/history/export"].includes(path) && method === "GET") {
     const auth = await requireUser(request, env); if (auth.response) return auth.response;
-    const query = auth.user.role === "admin"
-      ? "SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets ORDER BY created_at DESC,ticket_id DESC"
-      : "SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets WHERE owner_username=? ORDER BY created_at DESC,ticket_id DESC";
-    const result = auth.user.role === "admin"
-      ? await env.DB.prepare(query).all()
-      : await env.DB.prepare(query).bind(auth.user.username).all();
+    const query = "SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets ORDER BY created_at DESC,ticket_id DESC";
+    const result = await env.DB.prepare(query).all();
     const tickets=(result.results||[]).map(ticketOut);
     if (path.endsWith("/export")) return json({version:2,exportedAt:new Date().toISOString(),tickets},200,{"content-disposition":"attachment; filename=lich_su_"+new Date().toISOString().slice(0,10)+".json"});
     return json({tickets});
@@ -656,7 +648,7 @@ async function api(request, env, url) {
   }
 
   if (idMatch && method === "PUT") {
-    const auth=await requireUser(request,env); if(auth.response) return auth.response;
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
     const id=decodeURIComponent(idMatch[1]); const {results=[]}=await env.DB.prepare("SELECT owner_username,ticket_no,payload FROM runam_tickets WHERE ticket_id=? LIMIT 2").bind(id).all();
     if(!results.length) return json({error:"Không tìm thấy phiếu."},404);
     if(results.length>1) return json({error:"Mã phiếu không duy nhất; hãy dùng đường dẫn có tên tài khoản."},409);
