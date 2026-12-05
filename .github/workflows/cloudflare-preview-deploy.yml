@@ -29,20 +29,17 @@ jobs:
         run: node --check worker/index.js
       - name: Check deployment secrets are configured
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$SESSION_SECRET" ] || [ -z "$RUNAM_ADMIN_SETUP_KEY" ]; then
-            echo "Deployment secrets are not configured yet; preview deployment is safely skipped."
-            exit 1
-          fi
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test -n "$SESSION_SECRET"
+          test -n "$RUNAM_ADMIN_SETUP_KEY"
       - name: Apply migrations to preview D1 only
         run: npx wrangler d1 migrations apply runam-preview --remote
       - name: Set Worker secrets
         shell: bash
-          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
-          RUNAM_ADMIN_SETUP_KEY: ${{ secrets.RUNAM_ADMIN_SETUP_KEY }}
         run: |
           set -euo pipefail
-          test -n "$SESSION_SECRET"
-          test -n "$RUNAM_ADMIN_SETUP_KEY"
           printf '%s' "$SESSION_SECRET" | npx wrangler secret put SESSION_SECRET --config wrangler.toml
           printf '%s' "$RUNAM_ADMIN_SETUP_KEY" | npx wrangler secret put RUNAM_ADMIN_SETUP_KEY --config wrangler.toml
       - name: Deploy isolated preview Worker
