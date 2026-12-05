@@ -96,3 +96,5 @@ CREATE TABLE IF NOT EXISTS runam_sessions (
   data TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_runam_sessions_expiry ON runam_sessions(expires_at);
+
+INSERT OR IGNORE INTO runam_bootstrap_guard (guard_id, bootstrap_complete) VALUES (1, 0);
