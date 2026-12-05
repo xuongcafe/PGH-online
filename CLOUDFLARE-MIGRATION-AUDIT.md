@@ -51,3 +51,21 @@ Do not deploy the Express/MySQL ZIP directly to the existing Worker. Doing so wo
 - Reconcile `/api/users/migrate-local` and all other client routes.
 - Add tests for the Worker API and static asset routing.
 - Configure a separate preview Worker and D1 database, then import a verified backup before any cutover.
+
+
+## Additional Worker APIs implemented
+
+The isolated Worker now implements these D1-backed endpoints:
+
+- Setup: `GET /api/setup/status`, `POST /api/setup/admin`.
+- Authentication: `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`, `POST /api/auth/password`.
+- User administration: `GET/POST /api/users`, `PUT /api/users/:username`, `PATCH /api/users/:username/status`, `PUT /api/users/:username/password`.
+- Catalog: list/create/update/delete customers and products, plus customer suggestions.
+- Settings: `GET/PUT /api/settings`, `GET/PUT /api/login-copy`.
+- Added a GitHub Actions validation workflow for Worker syntax and D1 schema checks.
+
+These handlers use D1 and a signed HttpOnly session cookie. They require a D1 binding named `DB`, plus Worker secrets `SESSION_SECRET` and `RUNAM_ADMIN_SETUP_KEY`. The migration seeds the initial bootstrap-guard row.
+
+## Not yet complete
+
+Ticket history APIs, number sequencing, import/export/backup, audit listing, share-token pages and all remaining client routes are still unported. In particular, `/api/users/migrate-local` remains unresolved. The preview must not be used by the live frontend yet.
