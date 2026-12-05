@@ -385,6 +385,206 @@ async function api(request, env, url) {
     return json({ success: true });
   }
 
+  const dateOnly = (value) => {
+    const raw = String(value || "").trim();
+    let match = raw.match(/^(\d{4}-\d{2}-\d{2})(?:[T\s].*)?$/);
+    if (match) {
+      const d = new Date(match[1] + "T00:00:00Z");
+      return !Number.isNaN(d.getTime()) && d.toISOString().slice(0,10) === match[1] ? match[1] : new Date().toISOString().slice(0,10);
+    }
+    match = raw.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+    if (match) {
+      const candidate = match[3] + "-" + match[2].padStart(2,"0") + "-" + match[1].padStart(2,"0");
+      const d = new Date(candidate + "T00:00:00Z");
+      return !Number.isNaN(d.getTime()) && d.toISOString().slice(0,10) === candidate ? candidate : new Date().toISOString().slice(0,10);
+    }
+    const d = new Date(raw);
+    return !Number.isNaN(d.getTime()) ? d.toISOString().slice(0,10) : new Date().toISOString().slice(0,10);
+  };
+  const monthOf = value => dateOnly(value).slice(0,7);
+  const periodOf = value => { const d = dateOnly(value); return d.slice(2,4) + d.slice(5,7); };
+  const safeLimit = (value, fallback=60, max=200) => Math.max(1, Math.min(max, Number.parseInt(value,10) || fallback));
+  const ticketOut = row => {
+    const payload = JSON.parse(row.payload || "{}");
+    return { ...payload, id: row.ticket_id, soPhieu: row.ticket_no, ownerUsername: row.owner_username, createdAt: payload.createdAt || row.created_at };
+  };
+  const parseCursor = value => {
+    try { return JSON.parse(atob(String(value).replace(/-/g,"+").replace(/_/g,"/"))); } catch { return null; }
+  };
+  const makeCursor = value => btoa(JSON.stringify(value)).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
+  const normalizeSearch = value => String(value || "").slice(0,100).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/g,"d");
+  const normalizeTicket = (value, owner, user) => ({
+    ...value,
+    creatorUsername: String(value.creatorUsername || value.ownerUsername || owner),
+    creatorName: String(value.creatorName || value.creatorDisplayName || value.creatorUsername || value.ownerUsername || owner),
+    ownerUsername: owner,
+  });
+
+  if (path === "/api/history/next-number" && ["GET","POST"].includes(method)) {
+    const auth = await requireUser(request, env); if (auth.response) return auth.response;
+    const data = method === "POST" ? await body(request) : {};
+    const date = dateOnly(url.searchParams.get("date") || data.date);
+    const period = periodOf(date);
+    const row = await env.DB.prepare("SELECT MAX(CAST(substr(ticket_no, instr(ticket_no,'-',-1)+1) AS INTEGER)) AS max_value FROM runam_tickets WHERE ticket_no LIKE ?").bind("PGH-"+period+"-%").first().catch(async () => {
+      const all = await env.DB.prepare("SELECT ticket_no FROM runam_tickets WHERE ticket_no LIKE ?").bind("PGH-"+period+"-%").all();
+      return { max_value: Math.max(0,...(all.results||[]).map(r => Number(String(r.ticket_no).split("-").pop()) || 0)) };
+    });
+    const ticketNo = "PGH-"+period+"-"+String(Number(row?.max_value||0)+1).padStart(4,"0");
+    return json({ soPhieu: ticketNo, ticketNo });
+  }
+
+  if (path === "/api/history/sequence-state" && method === "PUT") {
+    const auth = await requireAdmin(request, env); if (auth.response) return auth.response;
+    const source = (await body(request)).sequenceNextValues;
+    if (!source || typeof source !== "object" || Array.isArray(source)) return json({ error: "Trạng thái bộ đếm trong backup không hợp lệ." },400);
+    const entries = Object.entries(source);
+    if (entries.length > 1000) return json({ error: "Backup có quá nhiều bộ đếm số phiếu." },413);
+    const stmts = [];
+    for (const [period, raw] of entries) {
+      const value = Number(raw);
+      if (!/^\d{2}(?:0[1-9]|1[0-2])$/.test(period) || !Number.isSafeInteger(value) || value < 1 || value > 1000000000) return json({ error: "Bộ đếm số phiếu trong backup không hợp lệ." },400);
+      stmts.push(env.DB.prepare("INSERT INTO runam_sequences(period,next_value) VALUES(?,?) ON CONFLICT(period) DO UPDATE SET next_value=MAX(next_value,excluded.next_value)").bind(period,value));
+    }
+    if (stmts.length) await env.DB.batch(stmts);
+    await audit(env.DB,auth.user.username,"backup_sequence_state_imported","ticket_sequences","backup",null,{periods:stmts.length});
+    return json({ updated: stmts.length });
+  }
+
+  if (path === "/api/history" && method === "GET") {
+    const auth = await requireUser(request, env); if (auth.response) return auth.response;
+    const limit = safeLimit(url.searchParams.get("limit"),60,100);
+    const clauses=[]; const binds=[];
+    const month = url.searchParams.get("month");
+    if (month && /^\d{4}-\d{2}$/.test(month)) { clauses.push("delivery_month=?"); binds.push(month); }
+    const q = normalizeSearch(url.searchParams.get("q"));
+    if (q) { clauses.push("(lower(ticket_no) LIKE ? OR lower(replace(replace(payload,'đ','d'),'Đ','d')) LIKE ?)"); binds.push("%"+q+"%","%"+q+"%"); }
+    const base = clauses.length ? " WHERE "+clauses.join(" AND ") : "";
+    const cursor = parseCursor(url.searchParams.get("cursor"));
+    const pageClauses=[...clauses]; const pageBinds=[...binds];
+    if (cursor?.createdAt && cursor?.id) { pageClauses.push("(created_at < ? OR (created_at = ? AND ticket_id < ?))"); pageBinds.push(cursor.createdAt,cursor.createdAt,String(cursor.id)); }
+    const pageWhere=pageClauses.length ? " WHERE "+pageClauses.join(" AND ") : "";
+    const [rows,count,months] = await Promise.all([
+      env.DB.prepare("SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets"+pageWhere+" ORDER BY created_at DESC,ticket_id DESC LIMIT ?").bind(...pageBinds,limit+1).all(),
+      env.DB.prepare("SELECT COUNT(*) AS total FROM runam_tickets"+base).bind(...binds).first(),
+      env.DB.prepare("SELECT DISTINCT delivery_month AS month FROM runam_tickets ORDER BY month DESC").all()
+    ]);
+    const all=rows.results||[]; const visible=all.slice(0,limit); const last=visible.at(-1);
+    return json({ tickets:visible.map(ticketOut),total:Number(count?.total||0),hasMore:all.length>limit,nextCursor:all.length>limit&&last?makeCursor({createdAt:last.created_at,id:last.ticket_id}):null,months:(months.results||[]).map(r=>r.month) });
+  }
+
+  if (["/api/history/all","/api/history/export"].includes(path) && method === "GET") {
+    const auth = await requireUser(request, env); if (auth.response) return auth.response;
+    const {results=[]}=await env.DB.prepare("SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets ORDER BY created_at DESC,ticket_id DESC").all();
+    const tickets=results.map(ticketOut);
+    if (path.endsWith("/export")) return json({version:2,exportedAt:new Date().toISOString(),tickets},200,{"content-disposition":"attachment; filename=lich_su_"+new Date().toISOString().slice(0,10)+".json"});
+    return json({tickets});
+  }
+
+  if (path === "/api/history" && method === "POST") {
+    const auth = await requireUser(request, env); if (auth.response) return auth.response;
+    const ticket=(await body(request)).ticket || {};
+    if (ticket.id === undefined || ticket.id === null || !String(ticket.id).trim()) return json({error:"Phiếu không hợp lệ."},400);
+    const owner=auth.user.username; const id=String(ticket.id); const date=dateOnly(ticket.ngayGiao); const period=periodOf(date);
+    const existing=await env.DB.prepare("SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets WHERE owner_username=? AND ticket_id=?").bind(owner,id).first();
+    if (existing) return json({ticket:ticketOut(existing),duplicate:true});
+    const maximum=await env.DB.prepare("SELECT ticket_no FROM runam_tickets WHERE ticket_no LIKE ?").bind("PGH-"+period+"-%").all();
+    const suffix=Math.max(0,...(maximum.results||[]).map(r=>Number(String(r.ticket_no).split("-").pop())||0))+1;
+    const ticketNo="PGH-"+period+"-"+String(suffix).padStart(4,"0");
+    const saved={...ticket,creatorUsername:owner,creatorName:auth.user.role==="admin"?"Admin":String(auth.user.display_name||owner).trim()||owner,soPhieu:ticketNo,ownerUsername:owner};
+    try {
+      await env.DB.prepare("INSERT INTO runam_tickets(owner_username,ticket_id,ticket_no,delivery_date,delivery_month,payload) VALUES(?,?,?,?,?,?)").bind(owner,id,ticketNo,date,date.slice(0,7),JSON.stringify(saved)).run();
+    } catch (error) {
+      const duplicate=await env.DB.prepare("SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets WHERE owner_username=? AND ticket_id=?").bind(owner,id).first();
+      if (duplicate) return json({ticket:ticketOut(duplicate),duplicate:true});
+      return json({error:"Số phiếu có thể vừa được sử dụng. Hãy thử lưu lại."},409);
+    }
+    await env.DB.prepare("INSERT INTO runam_sequences(period,next_value) VALUES(?,?) ON CONFLICT(period) DO UPDATE SET next_value=MAX(next_value,excluded.next_value)").bind(period,suffix+1).run();
+    await audit(env.DB,owner,"ticket_created","ticket",id,null,saved);
+    return json({ticket:saved},201);
+  }
+
+  const ownerIdMatch=path.match(/^\/api\/history\/([^/]+)\/([^/]+)$/);
+  const idMatch=path.match(/^\/api\/history\/([^/]+)$/);
+  if (ownerIdMatch && method === "PUT") {
+    const auth=await requireUser(request,env); if(auth.response) return auth.response;
+    const owner=decodeURIComponent(ownerIdMatch[1]); const id=decodeURIComponent(ownerIdMatch[2]);
+    if(auth.user.role!=="admin" && owner!==auth.user.username) return json({error:"Bạn không có quyền sửa phiếu này."},403);
+    const row=await env.DB.prepare("SELECT ticket_no,payload FROM runam_tickets WHERE owner_username=? AND ticket_id=?").bind(owner,id).first();
+    if(!row) return json({error:"Không tìm thấy phiếu."},404);
+    const before=JSON.parse(row.payload); const incoming=(await body(request)).ticket||{};
+    const ticket={...before,...incoming,creatorUsername:String(before.creatorUsername||before.ownerUsername||owner),creatorName:String(before.creatorName||before.creatorDisplayName||before.creatorUsername||before.ownerUsername||owner),id,ownerUsername:owner,updatedAt:new Date().toISOString()};
+    try { await env.DB.prepare("UPDATE runam_tickets SET ticket_no=?,delivery_date=?,delivery_month=?,payload=?,updated_at=CURRENT_TIMESTAMP WHERE owner_username=? AND ticket_id=?").bind(String(ticket.soPhieu||row.ticket_no),dateOnly(ticket.ngayGiao),monthOf(ticket.ngayGiao),JSON.stringify(ticket),owner,id).run(); }
+    catch { return json({error:"Số phiếu đã được dùng para phiếu khác."},409); }
+    await audit(env.DB,auth.user.username,"ticket_updated","ticket",id,before,ticket);
+    return json({ticket});
+  }
+
+  if (ownerIdMatch && method === "DELETE") {
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    const owner=decodeURIComponent(ownerIdMatch[1]); const id=decodeURIComponent(ownerIdMatch[2]);
+    const row=await env.DB.prepare("SELECT payload FROM runam_tickets WHERE owner_username=? AND ticket_id=?").bind(owner,id).first();
+    if(!row) return json({error:"Không tìm thấy phiếu."},404);
+    await env.DB.prepare("DELETE FROM runam_tickets WHERE owner_username=? AND ticket_id=?").bind(owner,id).run();
+    await audit(env.DB,auth.user.username,"ticket_deleted","ticket",id,JSON.parse(row.payload),null);
+    return json({success:true});
+  }
+
+  if (path === "/api/history/import-local" && method === "POST") {
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    const tickets=(await body(request)).tickets;
+    let imported=0,rejected=0; const stmts=[];
+    for(const item of Array.isArray(tickets)?tickets:[]) {
+      if(!item?.id||!item?.soPhieu){rejected++;continue;}
+      const owner=auth.user.username; const provided=Boolean(item.creatorName||item.creatorUsername||item.creatorDisplayName);
+      const saved={...item,...(!provided?{creatorUnknown:true}:{}),ownerUsername:owner};
+      stmts.push(env.DB.prepare("INSERT OR IGNORE INTO runam_tickets(owner_username,ticket_id,ticket_no,delivery_date,delivery_month,payload) VALUES(?,?,?,?,?,?)").bind(owner,String(item.id),String(item.soPhieu),dateOnly(item.ngayGiao),monthOf(item.ngayGiao),JSON.stringify(saved)));
+    }
+    for(let i=0;i<stmts.length;i+=50){const res=await env.DB.batch(stmts.slice(i,i+50)); for(const r of res) imported+=Number(r.meta?.changes||0);}
+    rejected += stmts.length-imported;
+    if(imported) await audit(env.DB,auth.user.username,"tickets_imported","ticket_collection","import",{count:stmts.length},{count:imported});
+    return json({imported,rejected});
+  }
+
+  if (path === "/api/history/month" && method === "DELETE") {
+    const month=url.searchParams.get("month")||""; const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    if(!/^\d{4}-\d{2}$/.test(month)) return json({error:"Tháng không hợp lệ."},400);
+    const res=await env.DB.prepare("DELETE FROM runam_tickets WHERE delivery_month=?").bind(month).run();
+    if(res.meta?.changes) await audit(env.DB,auth.user.username,"tickets_bulk_deleted","ticket_month",month,{count:res.meta.changes},{count:0});
+    return json({success:true,deleted:Number(res.meta?.changes||0)});
+  }
+
+  if (path === "/api/history" && method === "DELETE" || path === "/api/history/all" && method === "DELETE") {
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    const row=await env.DB.prepare("SELECT COUNT(*) AS total FROM runam_tickets").first();
+    await env.DB.prepare("DELETE FROM runam_tickets").run();
+    if(Number(row?.total||0)) await audit(env.DB,auth.user.username,"tickets_bulk_deleted","ticket_collection","all",{count:Number(row.total)},{count:0});
+    return json({success:true,deleted:Number(row?.total||0)});
+  }
+
+  if (idMatch && method === "PUT") {
+    const auth=await requireUser(request,env); if(auth.response) return auth.response;
+    const id=decodeURIComponent(idMatch[1]); const {results=[]}=await env.DB.prepare("SELECT owner_username,ticket_no,payload FROM runam_tickets WHERE ticket_id=? LIMIT 2").bind(id).all();
+    if(!results.length) return json({error:"Không tìm thấy phiếu."},404);
+    if(results.length>1) return json({error:"Mã phiếu không duy nhất; hãy dùng đường dẫn có tên tài khoản."},409);
+    const row=results[0]; if(auth.user.role!=="admin" && row.owner_username!==auth.user.username) return json({error:"Bạn không có quyền sửa phiếu này."},403);
+    const before=JSON.parse(row.payload); const incoming=(await body(request)).ticket||{};
+    const ticket={...before,...incoming,creatorUsername:String(before.creatorUsername||before.ownerUsername||row.owner_username),creatorName:String(before.creatorName||before.creatorDisplayName||before.creatorUsername||before.ownerUsername||row.owner_username),id,ownerUsername:row.owner_username,updatedAt:new Date().toISOString()};
+    try { await env.DB.prepare("UPDATE runam_tickets SET ticket_no=?,delivery_date=?,delivery_month=?,payload=?,updated_at=CURRENT_TIMESTAMP WHERE owner_username=? AND ticket_id=?").bind(String(ticket.soPhieu||row.ticket_no),dateOnly(ticket.ngayGiao),monthOf(ticket.ngayGiao),JSON.stringify(ticket),row.owner_username,id).run(); }
+    catch { return json({error:"Số phiếu đã được dùng cho phiếu khác."},409); }
+    await audit(env.DB,auth.user.username,"ticket_updated","ticket",id,before,ticket);
+    return json({ticket});
+  }
+
+  if (idMatch && method === "DELETE") {
+    const auth=await requireAdmin(request,env); if(auth.response) return auth.response;
+    const id=decodeURIComponent(idMatch[1]); const {results=[]}=await env.DB.prepare("SELECT owner_username,payload FROM runam_tickets WHERE ticket_id=? LIMIT 2").bind(id).all();
+    if(!results.length) return json({error:"Không tìm thấy phiếu."},404);
+    if(results.length>1) return json({error:"Mã phiếu không duy nhất; hãy dùng đường dẫn có tên tài khoản."},409);
+    await env.DB.prepare("DELETE FROM runam_tickets WHERE owner_username=? AND ticket_id=?").bind(results[0].owner_username,id).run();
+    await audit(env.DB,auth.user.username,"ticket_deleted","ticket",id,JSON.parse(results[0].payload),null);
+    return json({success:true});
+  }
+
   if (path.startsWith("/api/")) {
     return json({ error: "API này chưa được chuyển đổi sang Cloudflare Worker.", code: "API_NOT_MIGRATED" }, 501);
   }
