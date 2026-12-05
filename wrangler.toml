@@ -6,7 +6,7 @@ compatibility_date = "2026-12-05"
 [[d1_databases]]
 binding = "DB"
 database_name = "runam-preview"
-database_id = "REPLACE_WITH_NEW_D1_DATABASE_ID"
+database_id = "735f4be2-7cd7-4731-aea2-5335c2ba6dad"
 migrations_dir = "migrations"
 
 [assets]
