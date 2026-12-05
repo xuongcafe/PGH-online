@@ -69,3 +69,21 @@ These handlers use D1 and a signed HttpOnly session cookie. They require a D1 bi
 ## Not yet complete
 
 Ticket history APIs, number sequencing, import/export/backup, audit listing, share-token pages and all remaining client routes are still unported. In particular, `/api/users/migrate-local` remains unresolved. The preview must not be used by the live frontend yet.
+
+
+## History and operations APIs added in the next pass
+
+- Ticket history: paginated list, month filter, text search, all tickets, export, create, update by owner/id or unique id, delete by owner/id or unique id, import-local, delete by month, and bulk delete.
+- Ticket number preview and sequence-state import.
+- Catalog import-local with existing product Fast-code merge behavior.
+- Share administration: read active status, preserve the existing disabled create-link response, and revoke active links.
+- Admin audit log listing, backup export and expired-session cleanup.
+- Added a unique D1 index for ticket numbers.
+
+## Known compatibility gaps and validation boundary
+
+- Public legacy `/api/share/:token` HTML rendering is not ported yet.
+- Backup export is ported; there is not yet a complete server backup restore/import endpoint.
+- Ticket number allocation uses a unique index and conflict response. It still needs a concurrency/load test before multiple devices use it for production numbering.
+- Search currently uses SQLite lower/replace matching and has not yet been verified against every Vietnamese diacritic case.
+- The Worker has not been deployed or bound to the Cloudflare production Worker. All work remains on `cloudflare-migration`.
