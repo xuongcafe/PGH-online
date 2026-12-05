@@ -299,7 +299,9 @@ async function api(request, env, url) {
     const auth = await requireUser(request, env); if (auth.response) return auth.response;
     const [customers, tickets] = await Promise.all([
       env.DB.prepare("SELECT code,payload FROM runam_customers").all(),
-      env.DB.prepare("SELECT payload FROM runam_tickets").all(),
+      auth.user.role === "admin"
+        ? env.DB.prepare("SELECT payload FROM runam_tickets").all()
+        : env.DB.prepare("SELECT payload FROM runam_tickets WHERE owner_username=?").bind(auth.user.username).all(),
     ]);
     const counts = new Map();
     for (const row of tickets.results || []) {
@@ -518,6 +520,8 @@ async function api(request, env, url) {
     const auth = await requireUser(request, env); if (auth.response) return auth.response;
     const limit = safeLimit(url.searchParams.get("limit"),60,100);
     const clauses=[]; const binds=[];
+    // Staff must only see their own tickets in every history view and count.
+    if (auth.user.role !== "admin") { clauses.push("owner_username=?"); binds.push(auth.user.username); }
     const month = url.searchParams.get("month");
     if (month && /^\d{4}-\d{2}$/.test(month)) { clauses.push("delivery_month=?"); binds.push(month); }
     const q = normalizeSearch(url.searchParams.get("q"));
@@ -530,7 +534,9 @@ async function api(request, env, url) {
     const [rows,count,months] = await Promise.all([
       env.DB.prepare("SELECT owner_username,ticket_id,ticket_no,payload,created_at FROM runam_tickets"+pageWhere+" ORDER BY created_at DESC,ticket_id DESC LIMIT ?").bind(...pageBinds,limit+1).all(),
       env.DB.prepare("SELECT COUNT(*) AS total FROM runam_tickets"+base).bind(...binds).first(),
-      env.DB.prepare("SELECT DISTINCT delivery_month AS month FROM runam_tickets ORDER BY month DESC").all()
+      auth.user.role === "admin"
+        ? env.DB.prepare("SELECT DISTINCT delivery_month AS month FROM runam_tickets ORDER BY month DESC").all()
+        : env.DB.prepare("SELECT DISTINCT delivery_month AS month FROM runam_tickets WHERE owner_username=? ORDER BY month DESC").bind(auth.user.username).all()
     ]);
     const all=rows.results||[]; const visible=all.slice(0,limit); const last=visible.at(-1);
     return json({ tickets:visible.map(ticketOut),total:Number(count?.total||0),hasMore:all.length>limit,nextCursor:all.length>limit&&last?makeCursor({createdAt:last.created_at,id:last.ticket_id}):null,months:(months.results||[]).map(r=>r.month) });
