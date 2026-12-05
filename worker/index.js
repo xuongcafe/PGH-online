@@ -106,9 +106,41 @@ async function requireAdmin(request, env) {
     ? auth
     : { response: json({ error: "Chỉ Admin được thực hiện thao tác này." }, 403) };
 }
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+}
+async function sha256Hex(value) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(String(value))));
+  return Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
+}
+function renderPublicTicket(ticket, settings = {}) {
+  const hidden = settings.hide && typeof settings.hide === "object" ? settings.hide : {};
+  const company = { ...(settings.company || {}), ...(ticket.company || {}) };
+  const customer = ticket.customer && typeof ticket.customer === "object" ? ticket.customer : {};
+  const products = Array.isArray(ticket.products) ? ticket.products : [];
+  const field = (key, title, value) => hidden[key] || value === undefined || value === null || value === "" ? "" : `<div class="field"><b>${escapeHtml(settings.labels?.[key] || title)}</b><span>${escapeHtml(value)}</span></div>`;
+  const rows = products.map((p,i)=>`<tr><td>${i+1}</td><td>${escapeHtml(p?.maKho||"")}</td><td>${escapeHtml(p?.maFast||"")}</td><td>${escapeHtml(p?.tenSP||"")}</td><td>${escapeHtml(p?.quyCach||"")}</td><td>${escapeHtml(p?.ngaySX||"")}</td><td>${escapeHtml(p?.soGoi??"")}</td><td>${escapeHtml(p?.soKg??"")}</td></tr>`).join("");
+  const companyName=company.name||company.tenCongTy||company.companyName||"RUNAM";
+  const customerName=customer.tenDaiLy||customer.name||ticket.customerName||"";
+  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><title>${escapeHtml(ticket.soPhieu||"Phiếu giao hàng")}</title><style>*{box-sizing:border-box}body{margin:0;padding:20px;background:#f4f5f7;color:#222;font:14px Arial,sans-serif}.sheet{max-width:1000px;margin:auto;background:#fff;padding:28px;border:1px solid #ddd}.head{text-align:center;border-bottom:2px solid #444;padding-bottom:14px;margin-bottom:16px}.head h1{margin:0 0 6px;font-size:22px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;margin:14px 0}.field{display:flex;gap:8px}.field b{min-width:120px}table{width:100%;border-collapse:collapse;margin-top:16px;font-size:12px}th,td{border:1px solid #888;padding:7px 5px;text-align:left}th{background:#eee}.muted{color:#666;font-size:12px;margin-top:20px}@media(max-width:650px){body{padding:0}.sheet{padding:12px;border:0}.fields{grid-template-columns:1fr}table{font-size:10px}th,td{padding:4px 2px}}@media print{body{padding:0;background:#fff}.sheet{border:0;max-width:none;padding:0}}</style></head><body><main class="sheet"><header class="head"><h1>${escapeHtml(companyName)}</h1><h2>${escapeHtml(settings.labels?.mainTitle||"PHIẾU GIAO HÀNG")}</h2></header><section class="fields">${field("soPhieu","Số phiếu",ticket.soPhieu)}${field("soPhieuXuat","Số phiếu xuất",ticket.soPhieuXuat)}${field("soPO","Số PO",ticket.soPO)}${field("ngayGiao","Ngày giao",ticket.ngayGiao)}${field("customer","Khách hàng",customerName)}${field("address","Địa chỉ",customer.diaChi||customer.address)}${field("phone","Điện thoại",customer.dienThoai||customer.phone)}</section><table><thead><tr><th>STT</th><th>Mã kho</th><th>Mã Fast</th><th>Tên sản phẩm</th><th>Quy cách</th><th>Ngày SX</th><th>Số gói</th><th>Kg</th></tr></thead><tbody>${rows||'<tr><td colspan="8">Không có sản phẩm</td></tr>'}</tbody></table><p class="muted">Phiếu được chia sẻ ở chế độ chỉ xem.</p></main></body></html>`;
+}
+
 async function api(request, env, url) {
   const path = url.pathname;
   const method = request.method.toUpperCase();
+
+  const publicShare = path.match(/^\\/api\\/share\\/([A-Za-z0-9_-]{43})$/);
+  if (publicShare && method === "GET") {
+    const tokenHash = await sha256Hex(decodeURIComponent(publicShare[1]));
+    const row = await env.DB.prepare("SELECT t.owner_username,t.ticket_no,t.payload FROM runam_ticket_shares s JOIN runam_tickets t ON t.owner_username=s.owner_username AND t.ticket_id=s.ticket_id WHERE s.token_hash=? AND s.revoked_at IS NULL LIMIT 1").bind(tokenHash).first();
+    const headers = {"content-type":"text/html; charset=utf-8","cache-control":"no-store, private, max-age=0","x-robots-tag":"noindex, nofollow, noarchive","referrer-policy":"no-referrer","x-content-type-options":"nosniff"};
+    if (!row) return new Response('<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phiếu không khả dụng</title><body style="font:16px system-ui;text-align:center;padding:48px"><h2>Liên kết không khả dụng</h2><p>Phiếu không tồn tại hoặc liên kết đã được Admin thu hồi.</p></body></html>',{status:404,headers});
+    const ticket=JSON.parse(row.payload); delete ticket.ownerUsername; delete ticket.id; ticket.soPhieu ||= row.ticket_no;
+    if(!ticket.creatorUnknown) ticket.creatorName ||= ticket.creatorUsername || row.owner_username;
+    const settingsRow=await env.DB.prepare("SELECT payload FROM runam_settings WHERE settings_id=1").first();
+    const settings=settingsRow?JSON.parse(settingsRow.payload):{};
+    return new Response(renderPublicTicket(ticket,settings),{status:200,headers});
+  }
 
   if (path === "/api/health" && method === "GET") {
     const auth = await requireUser(request, env);
