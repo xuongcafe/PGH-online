@@ -1,0 +1,18 @@
+:root{--runam:#3C2415;--runam-bg:#FDFBF7;--runam-beige:#E7DCC0}
+.runam-login-page{min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--runam-bg);color:#1f2937;font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+.runam-login-card{width:min(100%,360px);padding:20px 20px 16px;background:#fff;border:1px solid #eeeae3;border-radius:20px;box-shadow:0 12px 35px rgba(60,36,21,.07)}
+.runam-login-brand{display:flex;align-items:center;gap:14px;padding-bottom:16px;border-bottom:1px solid #f1f1ef}
+.runam-login-logo{width:40px;height:40px;object-fit:contain;border-radius:8px}
+.runam-login-wordmark{font-family:"Playfair Display",Georgia,serif;font-weight:700;font-size:18px;color:var(--runam)}
+.runam-login-subtitle{margin-top:3px;color:#8b8b88;font-size:12px}
+.runam-login-heading{margin:18px 0 10px;font-family:"Playfair Display",Georgia,serif;font-size:15px;letter-spacing:.03em;color:var(--runam)}
+.runam-login-form{display:flex;flex-direction:column;gap:10px}
+.runam-login-input{width:100%;height:44px;padding:0 14px;border:1px solid #e5e5e1;border-radius:11px;background:#fff;color:#1f2937;font:inherit;font-size:14px;outline:none;transition:border-color .18s,box-shadow .18s}
+.runam-login-input:focus{border-color:#9c7e68;box-shadow:0 0 0 3px rgba(60,36,21,.09)}
+.runam-login-submit{width:100%;height:46px;margin-top:1px;border:0;border-radius:999px;background:var(--runam);color:#fff;font:inherit;font-weight:700;font-size:13px;cursor:pointer;transition:opacity .18s,transform .18s}
+.runam-login-submit:hover{opacity:.93}.runam-login-submit:active{transform:translateY(1px)}.runam-login-submit:disabled{opacity:.58;cursor:wait}
+.runam-login-note{margin:12px 0 0;text-align:center;color:#8a8a86;font-size:11px;line-height:1.55}
+.runam-login-error{padding:10px 12px;border:1px solid #fecaca;border-radius:10px;background:#fef2f2;color:#991b1b;font-size:12px;line-height:1.45}
+.runam-login-setup-link{display:block;margin:12px auto 0;width:max-content;max-width:100%;color:#806954;font-size:11px;text-decoration:none}.runam-login-setup-link:hover{text-decoration:underline}
+.runam-setup-card{width:min(100%,500px);max-width:500px}.runam-setup-intro{text-align:left;margin-bottom:16px}.runam-setup-body{margin:0}.sr-only{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+@media(max-width:520px){.runam-login-page{padding:16px}.runam-login-card{padding:18px 16px 16px;border-radius:17px}.runam-login-logo{width:38px;height:38px}}

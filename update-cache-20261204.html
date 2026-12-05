@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#3C2415" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>Cập nhật RUNAM trên thiết bị</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; min-height: 100vh; display: grid; place-items: center; background: #fdfbf7; color: #3c2415; font: 16px/1.55 system-ui, sans-serif; }
+    main { width: min(100%, 520px); padding: 26px; border: 1px solid #eadfc9; border-radius: 22px; background: #fff; box-shadow: 0 14px 42px #3c24151a; }
+    h1 { margin: 0 0 12px; font-size: 22px; }
+    p { color: #4b5563; }
+    .safe { padding: 14px; border: 1px solid #bbf7d0; border-radius: 14px; background: #f0fdf4; color: #166534; font-weight: 650; }
+    button { width: 100%; min-height: 50px; margin-top: 14px; border: 0; border-radius: 999px; background: #3c2415; color: #fff; font: inherit; font-weight: 750; }
+    button:disabled { opacity: .55; }
+    #status { min-height: 26px; margin-bottom: 0; font-weight: 650; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Cập nhật RUNAM trên thiết bị</h1>
+    <p>Trang này chỉ gỡ service worker cũ và xóa bộ nhớ đệm các tệp chương trình RUNAM để tải bản mới.</p>
+    <p class="safe">Không xóa phiếu, khách hàng, sản phẩm, tài khoản hoặc dữ liệu trong localStorage/IndexedDB.</p>
+    <p>Trước khi tiếp tục, hãy lưu phiếu đang nhập nếu có.</p>
+    <button id="update" type="button">Làm mới bản RUNAM trên thiết bị</button>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+  <script>
+    const button = document.getElementById("update");
+    const status = document.getElementById("status");
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      status.textContent = "Đang làm mới cache chương trình; dữ liệu phiếu không bị xóa…";
+      try {
+        if ("serviceWorker" in navigator) {
+          const registrations = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(registrations.map(registration => registration.unregister()));
+        }
+        if ("caches" in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.filter(key => key.startsWith("pgh-static-")).map(key => caches.delete(key)));
+        }
+        status.textContent = "Đã làm mới. Đang mở bản RUNAM mới…";
+        const destination = new URL("/", location.origin);
+        destination.searchParams.set("refresh", "runam-v81");
+        location.replace(destination.href);
+      } catch (error) {
+        button.disabled = false;
+        status.textContent = "Không làm mới được. Dữ liệu của bạn vẫn được giữ nguyên; hãy thử mở RUNAM trong Safari.";
+      }
+    });
+  </script>
+</body>
+</html>

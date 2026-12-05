@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#3C2415">
+  <title>Thiết lập Admin | RUNAM</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/favicon.png" type="image/png">
+  <link rel="stylesheet" href="./runam-online.css">
+</head>
+<body class="runam-setup-body">
+  <main class="runam-login-page">
+    <section class="runam-login-card runam-setup-card">
+      <header class="runam-login-brand">
+        <img src="./icons/apple-touch-icon.png" alt="RUNAM" class="runam-login-logo">
+        <div>
+          <div id="setup-brand-name" class="runam-login-wordmark">RUNAM</div>
+          <div id="setup-subtitle" class="runam-login-subtitle">Thiết lập tài khoản quản trị</div>
+        </div>
+      </header>
+      <h1 id="setup-title" class="runam-login-heading">TÀI KHOẢN ADMIN ĐẦU TIÊN</h1>
+      <p id="setup-description" class="runam-login-note runam-setup-intro">Chỉ dùng khi hệ thống chưa có tài khoản. Khóa thiết lập được cấp riêng cho chủ dự án; sau lần khởi tạo đầu tiên, trang này sẽ tự khóa.</p>
+      <div id="setup-error" class="runam-login-error" role="alert" hidden></div>
+      <form id="setup-form" class="runam-login-form">
+        <label class="sr-only" for="setup-key">Khóa thiết lập</label>
+        <input class="runam-login-input" id="setup-key" type="password" autocomplete="off" required placeholder="Khóa thiết lập bí mật">
+        <label class="sr-only" for="setup-username">Tên tài khoản Admin</label>
+        <input class="runam-login-input" id="setup-username" autocomplete="username" required minlength="3" maxlength="32" pattern="[a-zA-Z0-9._-]+" placeholder="Tên tài khoản Admin">
+        <label class="sr-only" for="setup-password">Mật khẩu</label>
+        <input class="runam-login-input" id="setup-password" type="password" autocomplete="new-password" required minlength="12" placeholder="Mật khẩu (ít nhất 12 ký tự)">
+        <label class="sr-only" for="setup-email">Email (không bắt buộc)</label>
+        <input class="runam-login-input" id="setup-email" type="email" autocomplete="email" maxlength="254" placeholder="Email (không bắt buộc)">
+        <button id="setup-submit" class="runam-login-submit" type="submit">Tạo Admin đầu tiên</button>
+      </form>
+      <a href="./" class="runam-login-setup-link">Quay lại đăng nhập</a>
+    </section>
+  </main>
+  <script>
+    const form = document.getElementById("setup-form");
+    const error = document.getElementById("setup-error");
+    const submit = document.getElementById("setup-submit");
+    const defaults = {
+      brandName: "RUNAM",
+      productName: "Phiếu giao hàng",
+      setupTitle: "TÀI KHOẢN ADMIN ĐẦU TIÊN",
+      setupDescription: "Chỉ dùng khi hệ thống chưa có tài khoản. Khóa thiết lập được cấp riêng cho chủ dự án; sau lần khởi tạo đầu tiên, trang này sẽ tự khóa.",
+      setupCodePlaceholder: "Khóa thiết lập bí mật",
+      setupPasswordPlaceholder: "Mật khẩu (ít nhất 12 ký tự)",
+      setupSubmitButton: "Tạo Admin đầu tiên",
+      workingButton: "Đang xử lý…",
+    };
+    let setupCopy = { ...defaults };
+    const showError = (message) => {
+      error.textContent = message;
+      error.hidden = false;
+    };
+    const setText = (id, value) => {
+      const node = document.getElementById(id);
+      if (node && typeof value === "string" && value.trim()) node.textContent = value;
+    };
+    fetch("./api/login-copy", { credentials: "include", cache: "no-store" })
+      .then((response) => response.json())
+      .then((result) => {
+        setupCopy = { ...defaults, ...(result.copy || {}) };
+        setText("setup-brand-name", setupCopy.brandName);
+        setText("setup-subtitle", setupCopy.productName || setupCopy.subtitle);
+        setText("setup-title", setupCopy.setupTitle);
+        setText("setup-description", setupCopy.setupDescription);
+        document.getElementById("setup-key").placeholder = setupCopy.setupCodePlaceholder;
+        document.getElementById("setup-password").placeholder = setupCopy.setupPasswordPlaceholder;
+        setText("setup-submit", setupCopy.setupSubmitButton);
+      })
+      .catch(() => {});
+    fetch("./api/setup/status", { credentials: "include", cache: "no-store" })
+      .then((response) => response.json())
+      .then((status) => {
+        if (!status.setupRequired) {
+          form.hidden = true;
+          showError("Admin đầu tiên đã được thiết lập. Hãy quay lại đăng nhập hoặc liên hệ Admin hiện tại.");
+        } else if (!status.setupAvailable) {
+          form.hidden = true;
+          showError("Chưa cấu hình khóa thiết lập trên máy chủ. Vui lòng liên hệ người quản trị hệ thống.");
+        }
+      })
+      .catch(() => showError("Không kết nối được máy chủ RUNAM."));
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      error.hidden = true;
+      submit.disabled = true;
+      submit.textContent = setupCopy.workingButton;
+      try {
+        const response = await fetch("./api/setup/admin", {
+          method: "POST",
+          credentials: "include",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json", "X-PGH-Request": "1" },
+          body: JSON.stringify({
+            key: document.getElementById("setup-key").value,
+            username: document.getElementById("setup-username").value,
+            password: document.getElementById("setup-password").value,
+            email: document.getElementById("setup-email").value,
+          }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "Không thiết lập được Admin.");
+        location.replace("./");
+      } catch (caught) {
+        showError(caught.message || "Không thiết lập được Admin.");
+        submit.disabled = false;
+        submit.textContent = setupCopy.setupSubmitButton;
+      }
+    });
+  </script>
+</body>
+</html>

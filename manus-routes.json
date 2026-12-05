@@ -1,0 +1,20 @@
+{
+  "routes": [
+      {
+        "path": "/",
+        "title": "RUNAM — Phiếu giao hàng"
+      },
+      {
+        "path": "/api/share/:token",
+        "title": "RUNAM — Phiếu giao hàng (chia sẻ QR cũ)"
+      },
+      {
+        "path": "/setup",
+        "title": "Thiết lập tài khoản Admin"
+    },
+      {
+        "path": "/update-cache-20261204.html",
+        "title": "Cập nhật ứng dụng RUNAM trên thiết bị"
+      }
+  ]
+}

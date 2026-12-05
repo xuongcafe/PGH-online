@@ -1,0 +1,25 @@
+{
+  "name": "RUNAM | Phiếu giao hàng online",
+  "short_name": "RUNAM",
+  "lang": "vi",
+  "description": "Hệ thống phiếu giao hàng RUNAM online và offline",
+  "start_url": "./?mobile=1",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FDFBF7",
+  "theme_color": "#3C2415",
+  "icons": [
+    {
+      "src": "./icons/favicon.png",
+      "sizes": "64x64",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
