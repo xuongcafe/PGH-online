@@ -803,7 +803,7 @@ export default {
       if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) {
         if (request.headers.get("X-PGH-Request") !== "1") return json({ error: "Yêu cầu không hợp lệ." }, 403);
         const contentType = request.headers.get("content-type") || "";
-        if (request.body && !contentType.includes("application/json")) return json({ error: "Content-Type không hợp lệ." }, 415);
+        if (contentType && !contentType.toLowerCase().includes("application/json")) return json({ error: "Content-Type không hợp lệ." }, 415);
       }
       if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32) {
         if (!["/api/setup/status", "/api/setup/admin"].includes(url.pathname)) {
