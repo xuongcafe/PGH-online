@@ -496,7 +496,8 @@ async function api(request, env, url) {
       env.DB.prepare("SELECT next_value FROM runam_sequences WHERE period=?").bind(period).first(),
     ]);
     const maxStored = Math.max(0,...(all.results||[]).map(r => Number(String(r.ticket_no).split("-").pop()) || 0));
-    const next = Math.max(maxStored+1, Number(sequence?.next_value||1));
+    const next = maxStored+1;
+    await env.DB.prepare("INSERT INTO runam_sequences(period,next_value) VALUES(?,?) ON CONFLICT(period) DO UPDATE SET next_value=excluded.next_value").bind(period,next).run();
     const ticketNo = "PGH-"+period+"-"+String(next).padStart(4,"0");
     return json({ soPhieu: ticketNo, ticketNo });
   }
