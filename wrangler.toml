@@ -1,0 +1,17 @@
+name = "pgh-online"
+main = "worker/index.js"
+compatibility_date = "2026-12-05"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "runam-production"
+database_id = "482cfd2c-c245-4d57-83c9-c9ebcfc1edb3"
+migrations_dir = "migrations"
+
+[vars]
+RUNAM_STAGE = "production"
+
+[assets]
+directory = "."
+binding = "ASSETS"
+run_worker_first = [ "/api/*", "/healthz" ]
