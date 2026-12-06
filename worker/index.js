@@ -788,7 +788,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/healthz") {
-      return json({ ok: true, service: "runam-online-cloudflare", stage: "migration-preview", database: Boolean(env.DB) });
+      return json({ ok: true, service: "runam-online-cloudflare", stage: env.RUNAM_STAGE || "production", database: Boolean(env.DB) });
     }
     if (url.pathname.startsWith("/api/")) {
       if (!env.DB) return json({ error: "Thiếu binding D1: DB." }, 503);
